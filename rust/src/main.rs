@@ -8,7 +8,6 @@ mod dp;
 mod graph;
 mod greedy;
 mod grid;
-mod hard;
 mod hash_table;
 mod interview;
 mod lcp;
