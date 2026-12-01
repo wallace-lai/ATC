@@ -1,7 +1,8 @@
 struct Solution;
 
 impl Solution {
-    // 超时
+    // 法一：枚举（超时）
+    // 时间复杂度：O(nk)
     // pub fn max_vowels(s: String, k: i32) -> i32 {
     //     let k = k as usize;
     //     let mut ans = 0;
@@ -12,6 +13,8 @@ impl Solution {
     //     ans as i32
     // }
 
+    // 法二：固定大小滑动窗口
+    // 时间复杂度：O(n)
     pub fn max_vowels(s: String, k: i32) -> i32 {
         let k = k as usize;
         let b = s.as_bytes();
