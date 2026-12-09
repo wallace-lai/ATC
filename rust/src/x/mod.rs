@@ -34,6 +34,7 @@ pub mod leetcode_2180;
 pub mod leetcode_2220;
 pub mod leetcode_2231;
 pub mod leetcode_2235;
+pub mod leetcode_2295;
 pub mod leetcode_2333;
 pub mod leetcode_2413;
 pub mod leetcode_2472;
