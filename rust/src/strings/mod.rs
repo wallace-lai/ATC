@@ -1,4 +1,3 @@
-pub mod leetcode_0392;
 pub mod leetcode_0405;
 pub mod leetcode_0412;
 pub mod leetcode_0482;
