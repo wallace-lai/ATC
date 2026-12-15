@@ -1,10 +1,13 @@
 pub mod leetcode_0062;
 pub mod leetcode_0300;
 pub mod leetcode_1406;
+pub mod leetcode_2088;
+pub mod leetcode_2256;
 pub mod leetcode_2843;
 pub mod leetcode_2911;
 pub mod leetcode_3401;
 pub mod leetcode_3505;
 pub mod leetcode_3665;
 pub mod leetcode_3693;
+pub mod leetcode_3738;
 pub mod leetcode_3946;
