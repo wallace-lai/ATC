@@ -10,4 +10,5 @@ pub mod leetcode_3505;
 pub mod leetcode_3665;
 pub mod leetcode_3693;
 pub mod leetcode_3738;
+pub mod leetcode_3872;
 pub mod leetcode_3946;
