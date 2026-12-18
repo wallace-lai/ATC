@@ -6,6 +6,7 @@ pub mod leetcode_2256;
 pub mod leetcode_2843;
 pub mod leetcode_2911;
 pub mod leetcode_3401;
+pub mod leetcode_3500;
 pub mod leetcode_3505;
 pub mod leetcode_3665;
 pub mod leetcode_3693;
