@@ -26,6 +26,7 @@ pub mod leetcode_1472;
 pub mod leetcode_1541;
 pub mod leetcode_1544;
 pub mod leetcode_1614;
+pub mod leetcode_2104;
 pub mod leetcode_2116;
 pub mod leetcode_2197;
 pub mod leetcode_2216;
