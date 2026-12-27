@@ -2,7 +2,6 @@ pub mod leetcode_0001;
 pub mod leetcode_0022;
 pub mod leetcode_0115;
 pub mod leetcode_0165;
-pub mod leetcode_0283;
 pub mod leetcode_0342;
 pub mod leetcode_0367;
 pub mod leetcode_0453;
