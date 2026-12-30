@@ -243,6 +243,7 @@ int pthread_barrier_wait(pthread_barrier_t *barrier);
 
 这个机制通常用于让某个线程（收到特殊值的那个）在屏障后执行一次性的“串行”工作（如汇总结果），而其他线程继续并行。具体哪个线程收到该值是不确定的。
 
+---
 
 # C11/POSIX 六种内存序详解
 
@@ -377,3 +378,492 @@ while (!atomic_exchange_explicit(&lock, 1, memory_order_acq_rel)) { /* spin */ }
 ### 💡 一个经典的心智模型
 
 把 `acquire` 想成"**读闸门向下开**"（后面的操作不能跑到前面），把 `release` 想成"**写闸门向上开**"（前面的操作不能跑到后面）。两者配对时，release 之前的所有写入，都会被 acquire 之后的所有读取所看到——这就是**happens-before** 关系的建立方式，也是所有无锁同步正确性的根基。
+
+---
+
+## Rust 同步机制接口
+
+以下是 Rust 中主要同步机制的接口对照。Rust 的标准库提供了核心的同步原语，而一些更专门的机制（如自旋锁、信号量）则通常依赖 `parking_lot`、`spin`、`crossbeam` 等成熟的第三方 crate。
+
+### 🔒 互斥锁 (Mutex)
+
+用于保护共享数据，确保同一时间只有一个线程能访问。
+
+**标准库 `std::sync::Mutex<T>`**
+这是最基础的互斥锁，具有“中毒”（Poisoning）机制。
+
+*   **创建**：`Mutex::new(value)`。
+*   **获取锁**：`lock()` 会阻塞当前线程直到获得锁，返回一个 `Result<MutexGuard<T>, PoisonError>`。`try_lock()` 则会立即返回，如果锁不可用则返回 `Err`。
+*   **访问数据**：通过返回的 RAII 守卫 `MutexGuard` 来访问内部数据，解引用即可。当守卫离开作用域时，锁会自动释放。
+*   **中毒处理**：如果线程在持有锁时 panic，互斥锁会“中毒”。后续的 `lock()` 或 `try_lock()` 调用会返回 `Err(PoisonError)`，可以通过 `into_inner()` 获取到守卫并忽略中毒状态。
+
+**第三方库 `parking_lot::Mutex<T>`**
+通常在性能上优于标准库，且接口更简洁，**不支持中毒机制**，`lock()` 直接返回 `MutexGuard` 而非 `Result`。
+
+### 🔄 自旋锁 (SpinLock)
+
+线程在获取锁失败时不会休眠，而是忙等待（自旋），适用于锁持有时间极短的场景。
+
+**第三方库 `spin::Mutex<T>`**
+`spin` crate 提供了基于自旋的同步原语。
+
+*   **接口**：与标准库 `Mutex` 类似，使用 `spin::Mutex::new(value)` 创建，并通过 `lock()` 方法获取一个自旋守卫。
+*   **手写实现**：也可以利用 `AtomicBool` 和 `UnsafeCell<T>` 手动实现一个简单的自旋锁。其核心逻辑是在循环中通过 `compare_exchange` 尝试将状态从 `false` 原子地设为 `true`（表示锁定）。
+
+### 📖 读写锁 (RwLock)
+
+允许多个读者同时访问，或者一个写者独占访问。
+
+**标准库 `std::sync::RwLock<T>`**
+*   **获取读锁**：`read()`，返回 `RwLockReadGuard`，允许多个线程同时持有。
+*   **获取写锁**：`write()`，返回 `RwLockWriteGuard`，保证独占访问。
+*   **中毒**：与 `Mutex` 类似，`RwLock` 在写锁被 panic 打断时会中毒；但读锁期间的 panic 不会导致中毒。
+
+**第三方库 `parking_lot::RwLock<T>`**
+同样地，提供了比标准库更高效的实现，并且没有中毒机制，接口更直接。
+
+### 🚦 信号量 (Semaphore)
+
+一个计数器，用于控制同时访问某个资源的线程数量。
+
+Rust **标准库并未直接提供信号量**，需要使用第三方 crate。
+
+**第三方库 `async_lock::Semaphore`** (异步)
+适用于异步上下文。
+*   **创建**：`Semaphore::new(n)` 创建一个允许 `n` 个并发的信号量。
+*   **获取许可**：`acquire().await` 异步地获取一个许可（返回 `SemaphoreGuard`）。`try_acquire()` 则会立即尝试，返回 `Option<SemaphoreGuard>`。
+
+**第三方库 `crossbeam`** (同步)
+`crossbeam` 提供了同步版本的信号量，其 API 通常包含 `acquire`（等待并获取许可）和 `release`/`signal`（释放许可）等方法。
+
+**其他**：`tokio::sync::Semaphore` 是异步生态中另一个非常常用的选择。
+
+### ⏳ 条件变量 (Condvar)
+
+允许线程在某个条件不满足时阻塞，并在条件可能满足时被其他线程唤醒。
+
+**标准库 `std::sync::Condvar`**
+条件变量总是与一个 `Mutex` 配合使用。
+
+*   **创建**：`Condvar::new()`。
+*   **等待**：`wait(guard)` 会原子地释放关联的互斥锁并阻塞当前线程。当被唤醒时，它会重新获取锁并返回新的守卫。`wait_while(guard, condition)` 是更安全的封装，它会循环等待直到条件为真，以避免虚假唤醒。
+*   **通知**：`notify_one()` 唤醒一个等待的线程；`notify_all()` 唤醒所有等待的线程。
+
+### ⚛️ 原子操作 (Atomic)
+
+提供底层的、无锁的共享内存通信原语。
+
+**标准库 `std::sync::atomic`**
+该模块为多种基础类型提供了原子版本，如 `AtomicBool`、`AtomicIsize`、`AtomicUsize`、`AtomicPtr` 等。
+
+*   **核心方法**：`load(order)` 原子地读取值；`store(val, order)` 原子地写入值；`compare_exchange(current, new, success_order, failure_order)` 是构建无锁数据结构的关键 CAS 操作。还有 `fetch_add`、`fetch_sub` 等原子算术方法。
+*   **内存顺序 (`Ordering`)**：每个原子操作都需要一个 `Ordering` 参数来指定内存屏障的强度，可选值包括 `Relaxed`、`Acquire`、`Release`、`AcqRel` 和 `SeqCst`。
+
+### 🚧 屏障 (Barrier)
+
+让多个线程在某个点上同步，直到所有线程都到达该点后才能继续。
+
+**标准库 `std::sync::Barrier`**
+*   **创建**：`Barrier::new(n)` 创建一个可以阻塞 `n` 个线程的屏障。
+*   **等待**：`wait()` 方法会阻塞当前线程，直到第 `n` 个线程调用 `wait()`。此时，所有线程会被同时唤醒，屏障也可以被重用。`wait()` 返回一个 `BarrierWaitResult`，可以通过 `is_leader()` 判断当前线程是否是“领导者”（即最后一个到达的线程）。
+
+### 💎 总结
+
+Rust 的同步策略倾向于将**核心原语**放在标准库中，而将**更专门或高性能**的实现交给第三方 crate 生态。
+
+*   **标准库覆盖**：`Mutex`、`RwLock`、`Condvar`、原子操作和 `Barrier` 都可以在 `std::sync` 中直接使用，无需额外依赖。
+*   **生态补充**：自旋锁（`spin`）和信号量（`async_lock`, `crossbeam`, `tokio`）则需要引入相应的 crate。`parking_lot` 则作为高性能的锁实现，常被用作标准库锁的替代品。
+
+
+## Rust同步接口
+
+### 互斥锁 `Mutex`
+
+（1）创建
+
+```rust
+use std::sync::Mutex;
+
+// 创建一个保护 i32 数据的互斥锁
+let m = Mutex::new(5);
+```
+
+（2）加锁（阻塞式）
+
+```rust
+use std::sync::Mutex;
+
+let m = Mutex::new(5);
+{
+    // 获取锁，num 是 MutexGuard<i32> 类型
+    let mut num = m.lock().unwrap();
+    // 通过 DerefMut 修改内部数据
+    *num = 6;
+    // num 离开作用域，锁自动释放
+}
+// Mutex { data: 6, poisoned: false, ...}
+println!("m = {:?}", m);
+```
+
+（3）加锁（非阻塞式）
+
+```rust
+use std::thread;
+
+use std::sync::Arc;
+use std::sync::Mutex;
+
+let lock1 = Arc::new(Mutex::new(0));
+let lock2 = Arc::clone(&lock1);
+
+let _ = thread::spawn(move || {
+    let mut guard = lock2.lock().unwrap();
+    *guard = 10;
+}).join();
+
+// try_lock：拿不到就立刻返回，不等待
+match lock1.try_lock() {
+    Ok(mut guard) => println!("The value is {:?}", *guard),
+    Err(e) => println!("The error is {:?}", e),
+}
+```
+
+`try_lock`适合不愿意等待的场景，例如后台周期性任务尝试拿锁，拿不到就跳过本轮；或者用于实现带超时的锁获取逻辑（配合外部计时）。
+
+（4）多线程共享 Mutex 所有权
+
+```rust
+use std::thread;
+
+use std::sync::{
+    Arc,
+    Mutex,
+};
+
+fn main() {
+    let counter = Arc::new(Mutex::new(0u64));
+    let mut handles = vec![];
+
+    for _ in 0..20 {
+        let cnt = Arc::clone(&counter);
+        handles.push(thread::spawn(move || {
+            // 使用 unwrap 意味着如何发生了中毒，程序直接 panic
+            let mut num = cnt.lock().unwrap();
+            *num += 1;
+        }));
+    }
+
+    for h in handles {
+        h.join().unwrap();
+    }
+
+    // 答案必定是 20
+    println!("Counter result is {:?}", *counter.lock().unwrap());
+}
+```
+
+### 读写锁 `RwLock`
+
+（1）创建
+
+```rust
+use std::sync::RwLock;
+
+// 保护一个 i32 数据
+let lock = RwLock::new(5);
+```
+
+实践中，`RwLock` 几乎总是和 `Arc` 配合，以实现跨线程共享：
+
+```rust
+let data = Arc::new(RwLock::new(5));
+```
+
+（2）`read` 获取共享读锁
+
+```rust
+let lock = RwLock::new(5);
+
+let r1 = lock.read().unwrap();
+let r2 = lock.read().unwrap();
+assert_eq!(*r1, 5);
+assert_eq!(*r2, 5);
+```
+
+（3）`write` 获取独占写锁
+
+```rust
+let lock = RwLock::new(5);
+
+let mut w = lock.write().unwrap();
+*w += 1;
+assert_eq!(*w, 6);
+
+// w 离开作用域，写锁释放
+```
+
+（4）原子锁降级
+
+`downgrade` 消费写守卫，原子地将独占锁转换为共享锁，期间不允许任何写者插入。
+
+```rust
+use std::sync::{Arc, RwLock, RwLockWriteGuard};
+use std::thread;
+
+let rw = Arc::new(RwLock::new(1));
+
+let mut write_guard = rw.write().unwrap();
+
+let rw_clone = Arc::clone(&rw);
+let writer_thread = thread::spawn(move || {
+    // 这个写者会一直阻塞，直到主线程的读守卫释放
+    let mut w = rw_clone.write().unwrap();
+    *w = 3;
+});
+
+*write_guard = 2;
+
+// 原子降级：在降级完成之前，写者线程不可能插入
+let read_guard = RwLockWriteGuard::downgrade(write_guard);
+assert_eq!(*read_guard, 2, "降级是原子的，数据不可能被写者改动");
+// 读守卫释放后，上面的写者线程才能继续
+drop(read_guard);
+writer_thread.join().unwrap();
+```
+
+### 条件变量 `Condvar`
+
+（1）创建
+
+```rust
+use std::sync::Condvar;
+
+let cond = Condvar::new();
+```
+
+实践中，通常把它和 Mutex 放在同一个 Arc 元组里共享：
+
+```rust
+use std::sync::{
+    Arc,
+    Mutex,
+    Condvar,
+};
+
+let pair = Arc::new((
+    Mutex::new(false),
+    Condvar::new()
+));
+```
+
+（2）`wait` 和 `notify`
+
+```rust
+use std::thread;
+
+use std::sync::{
+    Arc,
+    Mutex,
+    Condvar,
+};
+
+fn main() {
+    let p1 = Arc::new((
+        Mutex::new(false),
+        Condvar::new()
+    ));
+    let p2 = Arc::clone(&p1);
+
+    thread::spawn(move || {
+        let (lock, cond) = &*p2;
+        let mut started = lock.lock().unwrap();
+        println!("Thread starter triggered.");
+        *started = true;
+        cond.notify_one();
+    });
+
+    let (lock, cond) = &*p1;
+    let mut started = lock.lock().unwrap();
+    while !*started {
+        started = cond.wait(started).unwrap();
+    }
+    println!("Thread worker triggered.");
+}
+```
+
+（3）`wait-while`：把循环检查谓词
+
+上述案例中的手写循环可以使用 `wait-while` 代替：
+
+```rust
+// let mut started = lock.lock().unwrap();
+// while !*started {
+//     started = cond.wait(started).unwrap();
+// }
+
+let guard = cond.wait_while(lock.lock().unwrap(), |started| !*started).unwrap();
+```
+
+闭包返回 `true` 就继续等待；返回 `false` 时返回持有的 `MutexGuard`。
+
+### 原子操作
+
+`std::sync::atomic` 提供了与原生整数类型对应的原子包装器。比如：`AtomicBool`、`AtomicI8/I16/I32/I64`等等。
+
+（1）原子读写
+
+```rust
+use std::sync::atomic::{
+    AtomicBool,
+    Ordering,
+};
+
+let flag = AtomicBool::new(false);
+
+flag.store(true, Ordering::Release);    // 原子写入
+let v = flag.load(Ordering::Acquire);   // 原子读取
+assert!(v);
+```
+
+- `store` 可用的 `Ordering`是：
+  - Relaxed
+  - Release
+  - SeqCst
+- `load` 可用的 `Ordering`是：
+  - Relaxed
+  - Acquire
+  - SeqCst
+
+（2）原子读-改-写
+
+以下的 `fetch_*` 系列都是**原子地**完成“读旧值 → 计算新值 → 写回”并返回旧值的操作：
+
+- fetch_add
+- fetch_sub
+- fetch_and
+- fetch_or
+- fetch_xor
+- swap
+
+下面是一个完整的无锁多线程计数器案例：
+
+```rust
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+
+fn main() {
+    let counter = Arc::new(AtomicUsize::new(0));
+    let mut handles = vec![];
+
+    for _ in 0..10 {
+        let c = Arc::clone(&counter);
+        handles.push(thread::spawn(move || {
+            for _ in 0..1000 {
+                c.fetch_add(1, Ordering::Relaxed);
+            }
+        }));
+    }
+
+    for h in handles {
+        h.join().unwrap();
+    }
+    assert_eq!(counter.load(Ordering::Relaxed), 10_000);
+}
+```
+
+这里使用 Relaxed 的原因是：这个计数器只关心最终的总数，不用它来同步任何其他数据。fetch_add 本身的原子性已经保证了每次加一不会丢失，而 Relaxed 不做额外的内存顺序约束，是纯计数场景下最快的选择。
+
+（3）CAS操作
+
+`fetch_*` 能做的只是“对单个变量做固定运算”。当你需要“只有当变量仍然是我预期的值时，才把它改成新值”，就要用 `compare_exchange`。它接收四个参数：`current`（预期旧值）、`new`（新值）、`success`（成功时的内存顺序）、`failure`（失败时的内存顺序），返回 `Result<旧值, 实际值>`。
+
+```rust
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+let value = AtomicUsize::new(5);
+
+// 只有当前值确实是 5 时才改为 10
+match value.compare_exchange(5, 10, Ordering::AcqRel, Ordering::Acquire) {
+    Ok(old) => println!("成功，旧值 {old}"),
+    Err(actual) => println!("失败，实际值是 {actual}"),
+}
+```
+
+`compare_exchange_weak` 与 `compare_exchange` 的语义相同，但允许虚假失败（spurious failure）：即使当前值确实等于 `current`，它也可能返回 `Err`，原因可能是架构限制或实现细节。因此 `weak` 版本必须放在循环中使用
+
+```rust
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+fn increment_if_less_than(atom: &AtomicUsize, limit: usize) -> bool {
+    let mut current = atom.load(Ordering::Relaxed);
+    loop {
+        if current >= limit {
+            return false;
+        }
+        match atom.compare_exchange_weak(
+            current,
+            current + 1,
+            Ordering::AcqRel,   // 成功：读-改-写，需要 Acquire + Release
+            Ordering::Acquire,  // 失败：只是一次 load，Acquire 足够
+        ) {
+            Ok(_) => return true,
+            Err(actual) => current = actual,  // 被人改了，拿到最新值重试
+        }
+    }
+}
+```
+
+（4）把 CAS 循环封装成函数
+
+手写 CAS 循环容易出错。`fetch_update` 接受一个闭包，闭包接收当前值并返回 `Some(new_value)` 表示要更新，或返回 `None` 表示不更新。它内部自动完成 CAS 重试循环，返回 `Result<旧值, 最终值>`。
+
+```rust
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+let atom = AtomicUsize::new(10);
+
+// 只有值小于 20 时才加 5，否则不改
+let result = atom.fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+    if v < 20 { Some(v + 5) } else { None }
+});
+```
+
+### 屏障
+
+（1）创建
+
+```rust
+use std::sync::{
+    Arc,
+    Barrier,
+};
+
+// 创建一个 4 个线程的屏障
+let barrier = Arc::new(Barrier::new(4));
+```
+
+（2）等待并到达
+
+```rust
+fn main() {
+    let n = 4;
+    let barrier = Arc::new(Barrier::new(n));
+    let mut handles = vec![];
+
+    for i in 1..n {
+        let b = Arc::clone(&barrier);
+        handles.push(thread::spawn(|| {
+            println!("线程 {i} 到达屏障");
+            b.wait();   // 前 3 个线程在此阻塞
+            println!("线程 {i} 通过屏障");
+        }));
+    }
+
+    for h in handles {
+        h.join().unwrap();
+    }
+}
+```
+
+
