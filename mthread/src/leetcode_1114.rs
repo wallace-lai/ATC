@@ -48,10 +48,12 @@ impl Foo {
 // 法二：信号量
 // 思路：线程1打印完毕后 V 操作唤醒线程2，线程2打印完毕后 V 操作唤醒线程3
 
+#[cfg(any())]
 pub struct Semaphore {
     data: Arc<(Mutex<usize>, Condvar)>
 }
 
+#[cfg(any())]
 impl Semaphore {
     pub fn new(n: usize) -> Self {
         Self {
@@ -81,11 +83,13 @@ impl Semaphore {
     }
 }
 
+#[cfg(any())]
 struct Foo {
     sem_first_done: Semaphore,
     sem_second_done: Semaphore,
 }
 
+#[cfg(any())]
 impl Foo {
     fn new() -> Self {
         Foo {
@@ -116,6 +120,51 @@ impl Foo {
         F: FnOnce(),
     {
         self.sem_second_done.wait();
+        print_third();
+    }
+}
+
+// 法三：原子变量 + 忙等待
+// 思路：这种思路不涉及睡眠，而是让线程在一个循环中不断地检查一个原子变量
+// 或者 volatile 变量的值，直到条件满足。
+// 具体到本题，可以维护一个 stage 变量，各个线程通过自旋等待 stage 变
+// 成自己的值
+
+use std::hint::spin_loop;
+
+use std::sync::atomic::{
+    AtomicUsize,
+    Ordering,
+};
+struct Foo {
+    step: AtomicUsize,    
+}
+
+impl Foo {
+    fn new() -> Self {
+        Self { step: AtomicUsize::new(1) }
+    }
+
+    fn first<F: FnOnce()>(&self, print_first: F) {
+        while self.step.load(Ordering::Acquire) != 1 {
+            spin_loop();
+        }
+        print_first();
+        self.step.store(2, Ordering::Release);
+    }
+
+    fn second<F: FnOnce()>(&self, print_second: F) {
+        while self.step.load(Ordering::Acquire) != 2 {
+            spin_loop();
+        }
+        print_second();
+        self.step.store(3, Ordering::Release);
+    }
+
+    fn third<F: FnOnce()>(&self, print_third: F) {
+        while self.step.load(Ordering::Acquire) != 3 {
+            spin_loop();
+        }
         print_third();
     }
 }
