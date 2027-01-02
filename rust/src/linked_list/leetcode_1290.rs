@@ -17,10 +17,10 @@ struct Solution;
 impl Solution {
     pub fn get_decimal_value(head: Option<Box<ListNode>>) -> i32 {
         let mut ans = 0;
-        let mut l = &head;
-        while let Some(n) = l.as_ref() {
+        let mut list = &head;
+        while let Some(n) = list.as_ref() {
             ans = ans * 2 + n.val;
-            l = &n.next;
+            list = &n.next;
         }
         ans
     }

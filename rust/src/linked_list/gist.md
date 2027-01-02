@@ -1,26 +1,25 @@
 # 一、链表
 
+## 1.1 定义
+
 基于Box指针的单链表定义：
 
 ```rust
 #[derive(PartialEq, Eq, Clone, Debug)]
 pub struct ListNode {
-  pub val: i32,
-  pub next: Option<Box<ListNode>>
+    pub val: i32,
+    pub next: Option<Box<ListNode>>,
 }
 
 impl ListNode {
-  #[inline]
-  fn new(val: i32) -> Self {
-    ListNode {
-      next: None,
-      val
+    #[inline]
+    fn new(val: i32) -> Self {
+        ListNode { val, next: None }
     }
-  }
 }
 ```
 
-## 遍历
+## 1.2 遍历
 
 ```rust
 // 遍历链表（消耗版本）
@@ -66,7 +65,7 @@ fn traverse4(list: &Option<Box<ListNode>>) {
 }
 ```
 
-## 构造
+## 1.3 构造
 
 ```rust
 // 从数组构造链表（顺序，消耗数组）
@@ -136,27 +135,94 @@ fn from_slice_rev(slice: &[i32]) -> Option<Box<ListNode>> {
 }
 ```
 
+## 1.4 删除
+
+### 递归
+```rust
+fn remove(head: Option<Box<ListNode>>, val: i32 ) -> Option<Box<ListNode>> {
+    match head {
+        None => None,
+        Some(mut node) => {
+            if node.val == val {
+                // 当前节点需要删除，直接返回处理后的 next
+                remove(node.next, val)
+            } else {
+                // 保留当前节点，递归处理 next
+                node.next = remove(node.next, val);
+                Some(node)
+            }
+        }
+    }
+}
+```
+
+### 迭代
+
+```rust
+fn remove(head: Option<Box<ListNode>>, val: i32) -> Option<Box<ListNode>> {
+    let mut dummy = Box::new(ListNode { val: 0, next: head });
+    let mut curr = &mut dummy;
+
+    while curr.next.is_some() {
+        if curr.next.as_ref().unwrap().val == val {
+            // 先 take 出 next，再接上它的 next
+            let tmp = curr.next.take().unwrap();
+            curr.next = tmp.next;
+        } else {
+            curr = curr.next.as_mut().unwrap();
+        }
+    }
+
+    dummy.next
+}
+```
+
+```rust
+fn remove(head: Option<Box<ListNode>>, val: i32) -> Option<Box<ListNode>> {
+    let mut dummy = Some(Box::new(ListNode { val: 0, next: head }));
+    let mut curr = &mut dummy;
+
+    loop {
+        match curr {
+            // 理论上不会走到 None
+            None => return dummy.unwrap().next,
+            Some(node) if node.next.as_ref().map_or(false, |n| n.val == val) => {
+                node.next = node.next.take().unwrap().next;
+            },
+            Some(node) => {
+                curr = &mut node.next;
+            }
+        }
+    }
+}
+```
+
+### 
+
 # 二、二叉树
 
 ## 2.1 定义
 
 ```rust
+use std::rc::Rc;
+use std::cell::RefCell;
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct TreeNode {
-  pub val: i32,
-  pub left: Option<Rc<RefCell<TreeNode>>>,
-  pub right: Option<Rc<RefCell<TreeNode>>>,
+    pub val: i32,
+    pub left: Option<Rc<RefCell<TreeNode>>>,
+    pub right: Option<Rc<RefCell<TreeNode>>>,
 }
 
 impl TreeNode {
-  #[inline]
-  pub fn new(val: i32) -> Self {
-    TreeNode {
-      val,
-      left: None,
-      right: None
+    #[inline]
+    pub fn new(val: i32) -> Self {
+        TreeNode {
+            val,
+            left: None,
+            right: None
+        }
     }
-  }
 }
 ```
 
@@ -505,3 +571,12 @@ fn subsets_with_dup(mut nums: Vec<i32>) -> Vec<Vec<i32>> {
     ans
 }
 ```
+
+# 索引链表
+
+索引链表本质是用两个 usize 数组代替"链表头 + 后继指针"，把同一组的元素串成一条单向链表。
+
+索引链表（静态链表） 则是一种在特定约束下（如**固定容量**、跨进程共享、无指针环境）的优雅解决方案。它牺牲了动态性，换取了在特定场景下（如共享内存、数据持久化、内存安全要求高的系统）的稳定性和便利性。
+
+
+
